@@ -1,5 +1,9 @@
 CC = gcc
-CFLAGS = -O2 -fopenmp
+CFLAGS = -O2 -fopenmp -Wall -Wextra
+
+.PHONY: all clean
+
+all: life3d
 
 life3d: life3d.c
 	$(CC) $(CFLAGS) -o life3d life3d.c
