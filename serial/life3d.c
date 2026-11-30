@@ -5,11 +5,49 @@
     Course: Parallel and Distributed Computing - 2023/2024
 */
 
+#ifdef _OPENMP
 #include <omp.h>
+#else
+#include <time.h>
+#endif
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #define N_SPECIES 9
+
+static double get_wall_time(void) {
+#ifdef _OPENMP
+    return omp_get_wtime();
+#else
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
+
+static int parse_int(const char *str, int *out) {
+    char *end = NULL;
+    errno = 0;
+    long val = strtol(str, &end, 10);
+    if (errno != 0 || end == str || *end != '\0' || val < INT_MIN || val > INT_MAX) {
+        return 0;
+    }
+    *out = (int)val;
+    return 1;
+}
+
+static int parse_float(const char *str, float *out) {
+    char *end = NULL;
+    errno = 0;
+    float val = strtof(str, &end);
+    if (errno != 0 || end == str || *end != '\0') {
+        return 0;
+    }
+    *out = val;
+    return 1;
+}
 
 /*
     Generate the initial grid
@@ -19,18 +57,18 @@ unsigned int seed;
 
 void init_r4uni(int input_seed)
 {
-    seed = input_seed + 987654321;
+    seed = (unsigned int)input_seed + 987654321U;
 }
 
-float r4_uni()
+float r4_uni(void)
 {
-    int seed_in = seed;
+    int seed_in = (int)seed;
 
     seed ^= (seed << 13);
     seed ^= (seed >> 17);
     seed ^= (seed << 5);
 
-    return 0.5 + 0.2328306e-09 * (seed_in + (int) seed);
+    return 0.5 + 0.2328306e-09 * (int)((unsigned int)seed_in + seed);
 }
 
 char ***gen_initial_grid(long long N, float density, int input_seed)
@@ -39,18 +77,18 @@ char ***gen_initial_grid(long long N, float density, int input_seed)
 
     char ***grid = (char ***) malloc(N * sizeof(char **));
     if(grid == NULL) {
-        printf("Failed to allocate matrix\n");
+        fprintf(stderr, "Failed to allocate matrix\n");
         exit(1);
     }
     for(x = 0; x < N; x++) {
         grid[x] = (char **) malloc(N * sizeof(char *));
         if(grid[x] == NULL) {
-            printf("Failed to allocate matrix\n");
+            fprintf(stderr, "Failed to allocate matrix\n");
             exit(1);
         }
         grid[x][0] = (char *) calloc(N * N, sizeof(char));
         if(grid[x][0] == NULL) {
-            printf("Failed to allocate matrix\n");
+            fprintf(stderr, "Failed to allocate matrix\n");
             exit(1);
         }
         for (y = 1; y < N; y++)
@@ -230,7 +268,7 @@ void simulation(char ***grid, int cells, int generations, long long *species_max
     }
 }
 
-void print_result(char ***grid, int cells, long long *species_max_count, long long *species_max_count_generation) {
+void print_result(long long *species_max_count, long long *species_max_count_generation) {
     for (int i = 0; i < N_SPECIES; i++) {
         printf("%d %lld %lld\n", i + 1, species_max_count[i], species_max_count_generation[i]);
     }
@@ -240,7 +278,7 @@ int main(int argc, char *argv[]) {
 
     // Check for correct usage
     if (argc != 5) {
-        fprintf(stderr, "Usage: %s <1: Positive Int> <2: Positive Int> <3: Float between 0 and 1> <4: Int>\n", argv[0]);
+        fprintf(stderr, "Usage: %s <1: Non-negative Int> <2: Positive Int> <3: Float between 0 and 1> <4: Int>\n", argv[0]);
         fprintf(stderr, "1: Number of generations\n");
         fprintf(stderr, "2: Number of cells per side of the cube\n");
         fprintf(stderr, "3: Density of the initial population\n");
@@ -248,14 +286,29 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    // Parse the input
-    int generations = atoi(argv[1]);
-    int cells = atoi(argv[2]);
-    float density = atof(argv[3]);
-    int seed = atoi(argv[4]);
+    // Parse and validate the input
+    int generations, cells, input_seed;
+    float density;
+
+    if (!parse_int(argv[1], &generations) || generations < 0) {
+        fprintf(stderr, "Invalid number of generations: %s (expected integer >= 0)\n", argv[1]);
+        return EXIT_FAILURE;
+    }
+    if (!parse_int(argv[2], &cells) || cells <= 0) {
+        fprintf(stderr, "Invalid number of cells: %s (expected integer > 0)\n", argv[2]);
+        return EXIT_FAILURE;
+    }
+    if (!parse_float(argv[3], &density) || !(density >= 0.0f && density <= 1.0f)) {
+        fprintf(stderr, "Invalid density: %s (expected float in [0, 1])\n", argv[3]);
+        return EXIT_FAILURE;
+    }
+    if (!parse_int(argv[4], &input_seed)) {
+        fprintf(stderr, "Invalid seed: %s (expected integer)\n", argv[4]);
+        return EXIT_FAILURE;
+    }
 
     // Print the input
-    if (debug) printf("Arguments: %d %d %f %d\n", generations, cells, density, seed);
+    if (debug) printf("Arguments: %d %d %f %d\n", generations, cells, density, input_seed);
 
     // Allocate memory for the species
     long long *species_max_count = calloc(N_SPECIES, sizeof(long long));
@@ -263,21 +316,23 @@ int main(int argc, char *argv[]) {
 
     if (species_max_count == NULL || species_max_count_generation == NULL) {
         fprintf(stderr, "Failed to allocate memory for species\n");
+        free(species_max_count);
+        free(species_max_count_generation);
         return EXIT_FAILURE;
     }
 
     // Generate the initial grid
-    char ***grid = gen_initial_grid(cells, density, seed);
+    char ***grid = gen_initial_grid(cells, density, input_seed);
 
     // Run the simulation and measure its execution time
-    double exec_time = -omp_get_wtime();
+    double exec_time = -get_wall_time();
 
     simulation(grid, cells, generations, species_max_count, species_max_count_generation);
 
-    exec_time += omp_get_wtime();
+    exec_time += get_wall_time();
 
     // Print result
-    print_result(grid, cells, species_max_count, species_max_count_generation);
+    print_result(species_max_count, species_max_count_generation);
 
     // Print execution time
     fprintf(stderr, "%.1fs\n", exec_time);

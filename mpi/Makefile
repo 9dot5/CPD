@@ -1,5 +1,9 @@
-CC = gcc
-CFLAGS = -O2 -fopenmp
+CC = mpicc
+CFLAGS = -O2 -Wall -Wextra
+
+.PHONY: all clean
+
+all: life3d-mpi
 
 life3d-mpi: life3d-mpi.c
 	$(CC) $(CFLAGS) -o life3d-mpi life3d-mpi.c
